@@ -1,0 +1,5 @@
+[Unit]
+Description=Redémarrage nocturne
+[Service]
+Type=oneshot
+ExecStart=/bin/systemctl reboot

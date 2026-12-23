@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="fr"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#111111">
+<title>Impression</title>
+<link rel="stylesheet" href="app.css">
+<script src="https://js.stripe.com/v3/"></script>
+</head><body>
+<header><span id="prop">Impression</span><button id="lang">FR</button></header>
+<main>
+  <section id="s0">
+    <h1>Imprimer un document</h1>
+    <p class="muted" id="tarif"></p>
+    <p class="rule" id="offert" hidden></p>
+    <button class="drop" id="pick">Choisir un fichier</button>
+    <button class="sec" id="shoot">Prendre une photo</button>
+    <input type="file" id="file" accept="application/pdf" hidden>
+    <input type="file" id="cam" accept="image/*" capture="environment" hidden>
+    <p class="note">PDF uniquement · <span id="max">30</span> pages maximum<br>Fichiers supprimés après 2 h</p>
+  </section>
+  <section id="s1" hidden>
+    <button class="back" data-go="0">← Retour</button>
+    <div class="chip"><span id="fname"></span><span class="muted" id="npages"></span></div>
+    <div class="row"><span>1re page</span><span id="p1"></span></div>
+    <div class="row"><span>Pages suivantes</span><span id="p2"></span></div>
+    <div class="row tot"><span>Total</span><span id="ptot"></span></div>
+    <button class="cta" id="pay">Payer</button>
+  </section>
+  <section id="s2" hidden>
+    <button class="back" data-go="1">← Retour</button>
+    <div id="paybox"></div>
+    <p class="note">Paiement par Stripe. Aucune donnée de carte stockée.</p>
+  </section>
+  <section id="s3" hidden>
+    <h1>Impression en cours</h1>
+    <div class="prog"><div id="bar"></div></div>
+    <p class="muted">Sortie papier côté droit, sous le capot arrière.</p>
+    <p class="note">Ne vous éloignez pas, les feuilles sortent en quelques secondes.</p>
+    <button class="link" id="report">Rien ne sort ?</button>
+  </section>
+  <section id="s4" hidden>
+    <div class="ok">✓</div>
+    <h1 class="center">Vos feuilles vous attendent</h1>
+    <p class="muted center">Sortie papier, côté droit.</p>
+    <button class="cta" data-go="0">Imprimer autre chose</button>
+  </section>
+  <section id="s5" hidden>
+    <div class="err" id="errtitle">Incident</div>
+    <p class="muted" id="errmsg"></p>
+    <button class="cta" data-go="0">Recommencer</button>
+  </section>
+</main>
+<script src="app.js"></script>
+</body></html>

@@ -1,0 +1,16 @@
+[Unit]
+Description=Print agent
+After=network-online.target cups.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/etc/printagent.env
+ExecStart=/usr/bin/node /opt/printagent/agent.js
+Restart=always
+RestartSec=5
+RuntimeMaxSec=86400
+User=root
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/printagent /var/spool/cups
