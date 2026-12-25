@@ -1,0 +1,27 @@
+services:
+  app:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    env_file: ../api/.env
+    environment:
+      DB_PATH: /app/api/db/printguest.db
+    restart: unless-stopped
+    volumes:
+      - printdata:/app/api/files
+      - printdb:/app/api/db
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile
+      - caddydata:/data
+volumes:
+  printdata:
+  printdb:
+  caddydata:

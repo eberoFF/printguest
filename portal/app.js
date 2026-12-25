@@ -4,8 +4,8 @@ const $ = s => document.querySelector(s);
 const state = { file: null, job: null, pages: 0 };
 
 const T = {
-  fr: ['Choisir un fichier','Prendre une photo','Payer','Fichier refusé','Trop de pages'],
-  en: ['Choose a file','Take a photo','Pay','File rejected','Too many pages']
+  fr: ['Choisir un fichier','Choisir une photo','Payer','Fichier refusé','Trop de pages'],
+  en: ['Choose a file','Choose a photo','Pay','File rejected','Too many pages']
 };
 let lang = (navigator.language || 'fr').slice(0,2);
 if (!T[lang]) lang = 'en';
@@ -37,6 +37,10 @@ $('#file').onchange = e => { state.file = e.target.files[0]; if (state.file) nex
 $('#cam').onchange = e => { state.file = e.target.files[0]; if (state.file) next(); };
 
 async function next(){
+  if (state.file.type.startsWith('image/')) {
+    try { state.file = await imageToPdf(state.file); }
+    catch { return fail('Photo illisible', 'Essayez un autre fichier.'); }
+  }
   const buf = new Uint8Array(await state.file.arrayBuffer());
   if (state.file.size > 15*1024*1024) return fail('Fichier trop lourd','15 Mo maximum.');
   try {
@@ -60,6 +64,8 @@ async function next(){
   go(1);
 }
 
+let stripe, cardEl;
+
 $('#pay').onclick = async () => {
   $('#pay').disabled = true;
   const fd = new FormData();
@@ -72,13 +78,25 @@ $('#pay').onclick = async () => {
   state.job = j;
   if (j.free) { go(3); return poll(); }
 
-  const stripe = Stripe(state.prop.pk);
-  const { error } = await stripe.confirmPayment({
-    clientSecret: j.client_secret,
-    confirmParams: { return_url: location.href },
-    redirect: 'if_required'
-  });
-  if (error) return fail('Paiement refusé', error.message);
+  go(2);
+  if (!stripe) stripe = Stripe(state.prop.pk);
+  if (!cardEl) {
+    const el = stripe.elements();
+    cardEl = el.create('card');
+    cardEl.mount('#card');
+    cardEl.on('change', e => {
+      $('#paycard').disabled = !e.complete;
+      $('#carderr').textContent = e.error ? e.error.message : '';
+    });
+    $('#paycard').disabled = true;
+  }
+  $('#paycard').textContent = `${t(2)} ${(j.amount_cents/100).toFixed(2).replace('.', ',')} €`;
+};
+
+$('#paycard').onclick = async () => {
+  $('#paycard').disabled = true;
+  const { error } = await stripe.confirmCardPayment(state.job.client_secret, { payment_method: { card: cardEl } });
+  if (error) { $('#paycard').disabled = false; return fail('Paiement refusé', error.message || 'Carte refusée.'); }
   go(3); poll();
 };
 
@@ -100,4 +118,34 @@ function poll(){
   setTimeout(() => clearInterval(iv), 300000);
 }
 
+$('#manifest').href = 'manifest.webmanifest?p=' + encodeURIComponent(P);
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+
+let promptEvent = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); promptEvent = e; $('#install').hidden = false; });
+$('#install').onclick = async () => { if (!promptEvent) return; promptEvent.prompt(); await promptEvent.userChoice; $('#install').hidden = true; };
+const iOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+if (iOS && !navigator.standalone) $('#iosHint').hidden = false;
+
 applyLang(); load(); go(0);
+
+async function imageToPdf(file) {
+  const { PDFDocument } = await import('https://esm.sh/pdf-lib@1.17.1');
+  const img = await createImageBitmap(file);
+  const c = document.createElement('canvas');
+  const k = Math.min(1, 2000 / Math.max(img.width, img.height));
+  c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+  c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.85));
+  const doc = await PDFDocument.create();
+  const jpg = await doc.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+  const page = doc.addPage([595.28, 841.89]);
+  const m = 24;
+  const s = Math.min((page.getWidth() - m * 2) / jpg.width, (page.getHeight() - m * 2) / jpg.height);
+  page.drawImage(jpg, {
+    x: (page.getWidth() - jpg.width * s) / 2,
+    y: (page.getHeight() - jpg.height * s) / 2,
+    width: jpg.width * s, height: jpg.height * s
+  });
+  return new File([await doc.save()], file.name.replace(/\.\w+$/, '') + '.pdf', { type: 'application/pdf' });
+}

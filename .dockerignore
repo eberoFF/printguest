@@ -1,0 +1,9 @@
+.git
+node_modules
+api/node_modules
+api/.env
+api/files
+api/qr
+api/*.db*
+*.log
+patch.sh

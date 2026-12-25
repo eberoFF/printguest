@@ -5,3 +5,5 @@ qr/
 *.db
 *.db-wal
 *.db-shm
+*.log
+patch.sh

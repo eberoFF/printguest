@@ -2,17 +2,21 @@ import 'dotenv/config';
 import QRCode from 'qrcode';
 import fs from 'node:fs';
 import { db, newToken } from './db.js';
+import { newCode } from './short.js';
 
 const [cmd, ...args] = process.argv.slice(2);
 
 if (cmd === 'new-property') {
   const name = args[0];
   const token = newToken().slice(0, 12);
-  const id = db.prepare('INSERT INTO properties(name, token) VALUES(?,?)').run(name, token).lastInsertRowid;
-  const url = `${process.env.BASE_URL}/portal/?p=${token}`;
+  const code = newCode();
+  const id = db.prepare('INSERT INTO properties(name, token, code) VALUES(?,?,?)').run(name, token, code).lastInsertRowid;
+  const url = `${process.env.BASE_URL}/p/${token}`;
   fs.mkdirSync('qr', { recursive: true });
-  await QRCode.toFile(`qr/${id}.png`, url, { width: 800, margin: 2 });
-  console.log(`logement ${id} créé\nURL : ${url}\nQR  : qr/${id}.png`);
+  await QRCode.toFile(`qr/${id}.png`, url, { width: 600, margin: 1, errorCorrectionLevel: 'M' });
+  await QRCode.toString(url, { type: 'svg', margin: 1, errorCorrectionLevel: 'M' })
+    .then(svg => fs.writeFileSync(`qr/${id}.svg`, svg));
+  console.log(`logement ${id} créé\ncode : ${code}\nURL  : ${url}\nQR   : qr/${id}.png et qr/${id}.svg`);
 } else if (cmd === 'new-dongle') {
   const [propertyId, dongleId] = args;
   const key = newToken();

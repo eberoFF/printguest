@@ -5,34 +5,49 @@ import Stripe from 'stripe';
 import { PDFDocument } from 'pdf-lib';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { db, newToken, now } from './db.js';
 import { priceFor } from './pricing.js';
+import { pwaRoutes } from './pwa.js';
+import { shortRoutes } from './short.js';
+
+const DIR = path.dirname(fileURLToPath(import.meta.url));
+const FILES = path.join(DIR, 'files');
+fs.mkdirSync(FILES, { recursive: true });
 
 const stripe = new Stripe(process.env.STRIPE_SECRET);
 const app = express();
-const wrap = fn => (req, res, next) => fn(req, res, next).catch(next);
-const up = multer({ storage: multer.memoryStorage(), limits: { fileSize: (Number(process.env.MAX_UPLOAD_MB) || 15) * 1024 * 1024 } });
-const FILES = path.resolve('files');
-fs.mkdirSync(FILES, { recursive: true });
+app.set('trust proxy', 1);
 
-app.use('/portal', express.static(path.resolve('../portal')));
+const wrap = fn => (req, res, next) => Promise.resolve(fn(req, res, next)).catch(next);
+const up = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: (Number(process.env.MAX_UPLOAD_MB) || 15) * 1024 * 1024 }
+});
 
 app.post('/webhook', express.raw({ type: 'application/json' }), (req, res) => {
   let ev;
   try {
     ev = stripe.webhooks.constructEvent(req.body, req.headers['stripe-signature'], process.env.STRIPE_WEBHOOK_SECRET);
-  } catch (e) { return res.status(400).send(`bad signature: ${e.message}`); }
+  } catch (e) {
+    return res.status(400).send(`bad signature: ${e.message}`);
+  }
   if (ev.type === 'payment_intent.succeeded') {
-    const jobId = ev.data.object.metadata.job_id;
-    db.prepare(`UPDATE jobs SET status='paid', paid_at=? WHERE id=? AND status='awaiting_payment'`).run(now(), jobId);
+    db.prepare(`UPDATE jobs SET status='paid', paid_at=? WHERE id=? AND status='awaiting_payment'`)
+      .run(now(), ev.data.object.metadata.job_id);
   }
   res.json({ received: true });
 });
 
+pwaRoutes(app);
+app.use('/portal', express.static(path.join(DIR, '../portal')));
 app.use(express.json());
+shortRoutes(app, db);
 
 app.get('/api/property/:token', (req, res) => {
-  const p = db.prepare('SELECT name,price_first_cents,price_next_cents,min_cents,free_pages,max_pages FROM properties WHERE token=? AND active=1').get(req.params.token);
+  const p = db.prepare(
+    'SELECT name,price_first_cents,price_next_cents,min_cents,free_pages,max_pages FROM properties WHERE token=? AND active=1'
+  ).get(req.params.token);
   if (!p) return res.status(404).json({ error: 'inconnu' });
   res.json({ ...p, pk: process.env.STRIPE_PK });
 });
@@ -47,7 +62,9 @@ app.post('/api/jobs', up.single('file'), wrap(async (req, res) => {
     const doc = await PDFDocument.load(req.file.buffer, { ignoreEncryption: false });
     pages = doc.getPageCount();
     if (pages < 1) throw new Error('vide');
-  } catch { return res.status(422).json({ error: 'pdf_invalide_ou_protege' }); }
+  } catch {
+    return res.status(422).json({ error: 'pdf_invalide_ou_protege' });
+  }
 
   const price = priceFor(prop, pages);
   if (!price.ok) return res.status(422).json({ error: price.reason, max_pages: prop.max_pages });
@@ -69,8 +86,9 @@ app.post('/api/jobs', up.single('file'), wrap(async (req, res) => {
   let pi;
   try {
     pi = await stripe.paymentIntents.create({
-      amount: price.cents, currency: process.env.CURRENCY || 'eur',
-      automatic_payment_methods: { enabled: true },
+      amount: price.cents,
+      currency: process.env.CURRENCY || 'eur',
+      payment_method_types: ['card'],
       metadata: { job_id: id }
     });
   } catch (e) {
@@ -78,6 +96,7 @@ app.post('/api/jobs', up.single('file'), wrap(async (req, res) => {
     db.prepare(`UPDATE jobs SET status='erreur_paiement' WHERE id=?`).run(id);
     return res.status(503).json({ error: 'paiement_indisponible' });
   }
+
   db.prepare('UPDATE jobs SET stripe_pi=? WHERE id=?').run(pi.id, id);
   res.json({ job_id: id, job_token: jobToken, pages, amount_cents: price.cents, client_secret: pi.client_secret });
 }));
@@ -105,24 +124,30 @@ function dongleAuth(req, res, next) {
 }
 
 app.get('/api/dongle/next', dongleAuth, (req, res) => {
-  const j = db.prepare(`SELECT * FROM jobs WHERE property_id=? AND status='paid' ORDER BY paid_at LIMIT 1`).get(req.dongle.property_id);
+  const j = db.prepare(`SELECT * FROM jobs WHERE property_id=? AND status='paid' ORDER BY paid_at LIMIT 1`)
+    .get(req.dongle.property_id);
   if (!j) return res.json({ job: null });
   db.prepare(`UPDATE jobs SET status='printing', claimed_at=? WHERE id=?`).run(now(), j.id);
-  res.json({ job: { id: j.id, url: `${process.env.BASE_URL}/files/${j.id}.pdf`, pages: j.pages } });
+  res.json({
+    job: { id: j.id, path: `/files/${j.id}.pdf`, url: `${process.env.BASE_URL}/files/${j.id}.pdf`, pages: j.pages }
+  });
 });
 
 app.post('/api/dongle/jobs/:id/progress', dongleAuth, (req, res) => {
-  db.prepare(`UPDATE jobs SET pages_printed=? WHERE id=?`).run(Number(req.body.pages_printed) || 0, req.params.id);
+  db.prepare(`UPDATE jobs SET pages_printed=? WHERE id=? AND property_id=?`)
+    .run(Number(req.body.pages_printed) || 0, req.params.id, req.dongle.property_id);
   res.json({ ok: true });
 });
 
 app.post('/api/dongle/jobs/:id/finish', dongleAuth, wrap(async (req, res) => {
-  const j = db.prepare('SELECT * FROM jobs WHERE id=?').get(req.params.id);
+  const j = db.prepare('SELECT * FROM jobs WHERE id=? AND property_id=?')
+    .get(req.params.id, req.dongle.property_id);
   if (!j) return res.status(404).json({ error: 'inconnu' });
   if (req.body.ok) {
     db.prepare(`UPDATE jobs SET status='done', finished_at=?, pages_printed=? WHERE id=?`).run(now(), j.pages, j.id);
   } else {
-    db.prepare(`UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=?`).run(String(req.body.error || ''), now(), j.id);
+    db.prepare(`UPDATE jobs SET status='failed', error=?, finished_at=? WHERE id=?`)
+      .run(String(req.body.error || ''), now(), j.id);
     await refund(j, req.body.error || 'echec_impression');
   }
   res.json({ ok: true });
@@ -133,9 +158,10 @@ app.post('/api/dongle/status', dongleAuth, (req, res) => {
   res.json({ ok: true, server_time: now() });
 });
 
-app.get('/files/:id.pdf', (req, res) => {
-  const j = db.prepare('SELECT file_path FROM jobs WHERE id=?').get(req.params.id);
-  if (!j || !j.file_path) return res.status(404).end();
+app.get('/files/:id.pdf', dongleAuth, (req, res) => {
+  const j = db.prepare(`SELECT file_path FROM jobs WHERE id=? AND property_id=? AND status IN ('paid','printing')`)
+    .get(req.params.id, req.dongle.property_id);
+  if (!j || !j.file_path || !fs.existsSync(j.file_path)) return res.status(404).end();
   res.sendFile(path.resolve(j.file_path));
 });
 
@@ -152,7 +178,9 @@ setInterval(() => {
     if (j.file_path) fs.rmSync(j.file_path, { force: true });
   }
   const autoLimit = now() - (Number(process.env.AUTO_REFUND_MIN) || 5) * 60;
-  for (const j of db.prepare(`SELECT * FROM jobs WHERE status='printing' AND claimed_at < ?`).all(autoLimit)) refund(j, 'aucune_sortie_papier');
+  for (const j of db.prepare(`SELECT * FROM jobs WHERE status='printing' AND claimed_at < ?`).all(autoLimit)) {
+    refund(j, 'aucune_sortie_papier');
+  }
   const purge = now() - 2 * 3600;
   for (const j of db.prepare(`SELECT * FROM jobs WHERE finished_at < ? AND file_path IS NOT NULL`).all(purge)) {
     fs.rmSync(j.file_path, { force: true });
@@ -166,5 +194,4 @@ app.use((err, req, res, next) => {
 });
 
 process.on('unhandledRejection', e => console.error('unhandled', e));
-
 app.listen(process.env.PORT || 8080, () => console.log('api prête sur', process.env.PORT || 8080));

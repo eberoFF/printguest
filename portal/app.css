@@ -25,3 +25,21 @@ button{font:inherit;cursor:pointer}
 .prog>div{height:100%;width:0;background:var(--acc);transition:width .4s}
 .ok{width:52px;height:52px;border-radius:50%;background:var(--ok);color:#fff;display:grid;place-items:center;font-size:26px;margin:24px auto 16px}
 .err{background:var(--err);color:#fff;border-radius:var(--r);padding:12px;font-size:14px;margin-bottom:16px}
+
+[hidden]{display:none!important}
+
+.cardbox{border:1px solid var(--line);border-radius:var(--r);padding:14px;margin-bottom:12px}
+.carderr{color:var(--err);font-size:13px;margin-bottom:12px}
+
+.cta:disabled{opacity:.35}
+#s2 .note{margin-top:0;padding-top:0;margin-bottom:16px}
+
+#install{margin-top:16px}
+
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{min-height:calc(100dvh - 53px)}
+#install{margin-top:16px}
+
+body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+main{min-height:calc(100dvh - 53px)}
+#install{margin-top:16px}
